@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>日本語単語クイズ</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="manifest" href="./manifest.json">
+  <link rel="manifest" href="mainfest.json">
   <meta name="theme-color" content="#205375">
 </head>
 <body>
@@ -28,6 +28,18 @@
         <button class="level-button" data-level="N3">N3 中級</button>
       </div>
     </section>
+
+    <!-- ဘာသာစကား ရွေးချယ်ရန် -->
+<div class="language-selector" style="margin-bottom: 15px; text-align: center;">
+  <label for="lang-select" style="font-weight: bold; margin-right: 8px;">🌐 Language:</label>
+  <select id="lang-select" style="padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1;">
+    <option value="mm">မြန်မာ (Myanmar)</option>
+    <option value="en">English</option>
+    <option value="id">Indonesia</option>
+    <option value="vi">Tiếng Việt (Vietnamese)</option>
+    <option value="ph">Filipino (Tagalog)</option>
+  </select>
+</div>
 
     <!-- レベル別メニュー -->
 <section id="level-menu-screen" class="quiz-card" hidden>
