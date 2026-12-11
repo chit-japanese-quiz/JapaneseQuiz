@@ -6,7 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>日本語単語クイズ</title>
   <link rel="stylesheet" href="style.css">
-  <link rel="manifest" href="mainfest.json">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="theme-color" content="#205375">
 </head>
 <body>
@@ -46,7 +47,6 @@
   <h2 id="level-menu-title">N5 メニュー</h2>
   <p>勉強したい内容を選んでください。</p>
 
-  <!-- level-menu-screen ထဲမှာ ဒီလိုပြောင်းပေးပါ -->
 <div class="level-buttons">
   <button id="menu-vocabulary-button">言葉</button>
   <button id="menu-quiz-button">クイズ</button>
@@ -70,7 +70,7 @@
               <th>No.</th>
               <th>漢字</th>
               <th>読み方</th>
-              <th>မြန်မာလို အဓိပ္ပာယ်</th>
+              <th id="meaning-header">မြန်မာလို အဓိပ္ပာယ်</th>
             </tr>
           </thead>
           <tbody id="vocabulary-list"></tbody>
@@ -100,7 +100,7 @@
               <th>No.</th>
               <th>漢字</th>
               <th>読み方</th>
-              <th>မြန်မာလို အဓိပ္ပာယ်</th>
+              <th id="review-meaning-header">မြန်မာလို အဓိပ္ပာယ်</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -150,18 +150,18 @@
       <p id="score">スコア：0点</p>
 
       <div class="navigation-buttons">
-        <button id="back-button">単語一覧に戻る</button>
+        <button id="back-button">メニューに戻る</button>
         <button id="next-button" hidden>次の問題</button>
       </div>
     </section>
     <!-- 言葉をつなぐ ဂိမ်း Screen -->
 <section id="game-screen" class="quiz-card" hidden>
   <h2>言葉をつなぐ (Word Matching)</h2>
-  <p>ဂျပန်စာလုံးနှင့် မြန်မာအဓိပ္ပာယ် ကိုက်ညီသည်များကို တွဲဆက်ပါ။</p>
+  <p id="game-instruction">ဂျပန်စာလုံးနှင့် အဓိပ္ပာယ် ကိုက်ညီသည်များကို တွဲဆက်ပါ။</p>
 
   <div class="game-stats">
-    <span>အချိန်: <b id="game-timer">60</b> စက္ကန့်</span>
-    <span>အမှတ်: <b id="game-score">0</b></span>
+    <span><span id="game-timer-label">အချိန်:</span> <b id="game-timer">60</b> <span id="game-timer-unit">စက္ကန့်</span></span>
+    <span><span id="game-score-label">အမှတ်:</span> <b id="game-score">0</b></span>
   </div>
 
   <div id="game-grid" class="game-grid"></div>

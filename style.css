@@ -114,7 +114,6 @@ button:focus-visible {
 }
 
 #back-button {
-  margin-top: 12px;
   background: #edf2f7;
 }
 
@@ -129,10 +128,6 @@ button:disabled {
   align-items: center;
   gap: 12px;
   margin-top: 16px;
-}
-
-#back-button {
-  margin-top: 0;
 }
 
 #next-button {
@@ -209,7 +204,6 @@ button:disabled {
 
 
 /* Game Style */
-/* Game Style */
 .game-stats {
   display: flex;
   justify-content: space-around;
@@ -256,4 +250,91 @@ button:disabled {
   color: #155724;
   cursor: default;
   visibility: hidden; /* မှန်သွားရင် ပျောက်သွားမည် */
+}
+
+.game-grid.game-over .game-tile {
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+/* =========================
+   Tables
+========================= */
+.table-wrapper {
+  margin-top: 16px;
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+th,
+td {
+  padding: 10px 8px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: left;
+}
+
+th {
+  background: #eef6fb;
+  color: #205375;
+}
+
+/* =========================
+   Reading Quiz
+========================= */
+#reading-choices {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+#reading-choices button {
+  width: 100%;
+  padding: 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: white;
+  font-size: 16px;
+  cursor: pointer;
+  text-align: left;
+}
+
+#reading-choices button:hover:not(:disabled) {
+  background: #e6f3ff;
+}
+
+#reading-choices button:disabled {
+  cursor: not-allowed;
+}
+
+#reading-sentence {
+  font-size: 18px;
+  font-weight: bold;
+  text-align: left;
+  margin: 20px 0;
+}
+
+#reading-score {
+  margin-top: 20px;
+  font-weight: bold;
+}
+
+#reading-feedback {
+  min-height: 24px;
+  font-weight: bold;
+}
+
+#reading-next-button {
+  background: #205375;
+  color: white;
+  margin-left: auto;
+}
+
+@media (max-width: 600px) {
+  #reading-sentence {
+    font-size: 16px;
+  }
 }
