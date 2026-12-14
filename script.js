@@ -196,12 +196,8 @@ let score = 0;
 let answered = false;
 let quizQuestions = [];
 let isResultScreen = false;
-let quizMode = "normal"; // "normal" または "listening"
 
 // 間違えた単語を保存する
-// 今回のクイズで間違えた単語だけを表示するためのリスト
-let currentQuizWrongWords = [];
-
 let reviewWords = {};
 try {
   reviewWords = JSON.parse(
@@ -252,7 +248,10 @@ function showReviewWords() {
 
   reviewList.innerHTML = "";
 
-  const words = currentQuizWrongWords;
+  const words = Object.entries(reviewWords).flatMap(
+    ([level, items]) =>
+      items.map((word) => ({ ...word, level }))
+  );
 
   reviewEmptyMessage.hidden = words.length > 0;
 
@@ -297,10 +296,6 @@ function showReviewWords() {
         delete reviewWords[word.level];
       }
 
-      currentQuizWrongWords = currentQuizWrongWords.filter(
-        (item) => !(item.level === word.level && item.kanji === word.kanji)
-      );
-
       saveReviewWords();
       showReviewWords();
     });
@@ -324,8 +319,6 @@ const levelMenuTitle = document.getElementById("level-menu-title");
 
 const menuVocabularyButton = document.getElementById("menu-vocabulary-button");
 const menuQuizButton = document.getElementById("menu-quiz-button");
-const menuListeningButton = document.getElementById("menu-listening-button");
-const listenButton = document.getElementById("listen-button");
 const menuReadingButton = document.getElementById("menu-reading-button");
 const levelMenuBackButton = document.getElementById("level-menu-back-button");
 const vocabularyScreen = document.getElementById("vocabulary-screen");
@@ -362,31 +355,14 @@ menuVocabularyButton.addEventListener("click", () => {
 // クイズボタン
 menuQuizButton.addEventListener("click", () => {
   levelMenuScreen.hidden = true;
-  startQuiz("normal");
-});
-
-// リスニングボタン
-menuListeningButton.addEventListener("click", () => {
-  if (!("speechSynthesis" in window)) {
-    alert("このブラウザは音声読み上げに対応していません。");
-    return;
-  }
-
-  levelMenuScreen.hidden = true;
-  startQuiz("listening");
-});
-
-// もう一度聞くボタン
-listenButton.addEventListener("click", () => {
-  const q = quizQuestions[currentQuestion];
-  if (q) speakJapanese(q.word.reading);
+  startQuiz();
 });
 
 // 文章ボタン
 menuReadingButton.addEventListener("click", () => {
   levelMenuScreen.hidden = true;
 
-  readingQuestions = prepareReadingQuestions(currentLevel);
+  readingQuestions = [...readingQuestionData[currentLevel]];
   readingCurrentQuestion = 0;
   readingTotalScore = 0;
 
@@ -723,62 +699,12 @@ function createQuestion(word, direction, allWords) {
   };
 }
 
-const QUIZ_LENGTH = 10;
-const MAX_REVIEW_WORDS_PER_QUIZ = 4;
-
-// 過去に間違えた単語を優先的に出題し、残りはランダムに選ぶ
-function pickQuizWords(allWords) {
-  const savedKanji = new Set(
-    (reviewWords[currentLevel] || []).map((item) => item.kanji)
-  );
-
-  const priorityWords = shuffle(
-    allWords.filter((word) => savedKanji.has(word.kanji))
-  ).slice(0, MAX_REVIEW_WORDS_PER_QUIZ);
-
-  const priorityKanji = new Set(priorityWords.map((word) => word.kanji));
-
-  const otherWords = shuffle(
-    allWords.filter((word) => !priorityKanji.has(word.kanji))
-  ).slice(0, QUIZ_LENGTH - priorityWords.length);
-
-  return shuffle([...priorityWords, ...otherWords]);
-}
-
-// 正解できた単語は復習リストから外す
-function removeReviewWord(level, word) {
-  if (!reviewWords[level]) return;
-
-  const before = reviewWords[level].length;
-
-  reviewWords[level] = reviewWords[level].filter(
-    (item) => item.kanji !== word.kanji
-  );
-
-  const after = reviewWords[level].length;
-
-  if (after === 0) {
-    delete reviewWords[level];
-  }
-
-  if (after !== before) {
-    saveReviewWords();
-  }
-}
-
-function startQuiz(mode = "normal") {
-  quizMode = mode;
+function startQuiz() {
   const allWords = vocabularySets[currentLevel];
 
-  quizQuestions = pickQuizWords(allWords)
+  quizQuestions = shuffle(allWords)
+    .slice(0, 10)
     .map((word) => {
-      if (quizMode === "listening") {
-        // 音声を聞いて意味を選ぶ（選択肢は意味）
-        const question = createQuestion(word, "ja-mm", allWords);
-        question.direction = "listening";
-        return question;
-      }
-
       const direction = Math.random() < 0.5 ? "ja-mm" : "mm-ja";
       return createQuestion(word, direction, allWords);
     });
@@ -786,7 +712,6 @@ function startQuiz(mode = "normal") {
   currentQuestion = 0;
   score = 0;
   isResultScreen = false;
-  currentQuizWrongWords = [];
   const oldReviewButton = document.getElementById("result-review-button");
 
 if (oldReviewButton) {
@@ -800,7 +725,7 @@ if (oldReviewButton) {
   showQuestion();
 }
 
-startTestButton.addEventListener("click", () => startQuiz("normal"));
+startTestButton.addEventListener("click", startQuiz);
 
 function showQuestion() {
   answered = false;
@@ -808,18 +733,10 @@ function showQuestion() {
 
   const q = quizQuestions[currentQuestion];
 
-  const modeLabel = quizMode === "listening" ? "・リスニング" : "";
-
   questionNumber.textContent =
-    `${currentLevel}${modeLabel}・第${currentQuestion + 1}問 / 全${quizQuestions.length}問`;
+    `${currentLevel}・第${currentQuestion + 1}問 / 全${quizQuestions.length}問`;
 
-  listenButton.hidden = q.direction !== "listening";
-
-  if (q.direction === "listening") {
-    questionTitle.textContent = "音声を聞いて、意味を選んでください";
-    // 読み方（かな）で読み上げると誤読が少ない
-    speakJapanese(q.word.reading);
-  } else if (q.direction === "ja-mm") {
+  if (q.direction === "ja-mm") {
     questionTitle.textContent =
       `「${q.word.kanji}（${q.word.reading}）」の意味は？`;
   } else {
@@ -865,27 +782,13 @@ function checkAnswer(selectedIndex) {
 
   if (selectedIndex === q.answer) {
     score++;
-    removeReviewWord(currentLevel, q.word);
-    feedback.textContent =
-      q.direction === "listening"
-        ? `正解です！ 🎉　${q.word.kanji}（${q.word.reading}）`
-        : "正解です！ 🎉";
+    feedback.textContent = "正解です！ 🎉";
     feedback.style.color = "green";
   } else {
-    feedback.textContent =
-      q.direction === "listening"
-        ? `不正解です。正解：${q.choices[q.answer]}　${q.word.kanji}（${q.word.reading}）`
-        : `不正解です。正解：${q.choices[q.answer]}`;
+    feedback.textContent = `不正解です。正解：${q.choices[q.answer]}`;
     feedback.style.color = "crimson";
 
     addReviewWord(currentLevel, q.word);
-
-    const alreadyListed = currentQuizWrongWords.some(
-      (item) => item.level === currentLevel && item.kanji === q.word.kanji
-    );
-    if (!alreadyListed) {
-      currentQuizWrongWords.push({ ...q.word, level: currentLevel });
-    }
   }
 
   scoreText.textContent = `スコア：${score} / ${quizQuestions.length}点`;
@@ -894,7 +797,7 @@ function checkAnswer(selectedIndex) {
 
 nextButton.addEventListener("click", () => {
   if (isResultScreen) {
-    startQuiz(quizMode);
+    startQuiz();
     return;
   }
 
@@ -910,11 +813,7 @@ nextButton.addEventListener("click", () => {
 function showResult() {
   isResultScreen = true;
 
-  listenButton.hidden = true;
-  window.speechSynthesis?.cancel();
-
-  questionNumber.textContent =
-    `${currentLevel}${quizMode === "listening" ? "・リスニング" : ""}・クイズ結果`;
+  questionNumber.textContent = `${currentLevel}・クイズ結果`;
   questionTitle.textContent = `${quizQuestions.length}問中 ${score}問正解！`;
   choicesBox.innerHTML = "";
 
@@ -936,13 +835,11 @@ function showResult() {
   }
 
   reviewButton.onclick = showReviewWords;
-  reviewButton.hidden = currentQuizWrongWords.length === 0;
+  reviewButton.hidden = false;
 }
 
 
 backButton.addEventListener("click", () => {
-  listenButton.hidden = true;
-  window.speechSynthesis?.cancel();
   quizScreen.hidden = true;
   levelMenuScreen.hidden = false;
 });
@@ -1122,20 +1019,6 @@ const readingBackButton = document.getElementById("reading-back-button");
 
   // 文章読解クイズの設定
 let readingQuestions = [];
-
-// 問題の順番と選択肢の順番をシャッフルする（正解の位置も追跡する）
-function prepareReadingQuestions(level) {
-  return shuffle(readingQuestionData[level]).map((question) => {
-    const correctChoice = question.choices[question.answer];
-    const choices = shuffle(question.choices);
-
-    return {
-      ...question,
-      choices,
-      answer: choices.indexOf(correctChoice)
-    };
-  });
-}
 let readingCurrentQuestion = 0;
 let readingTotalScore = 0;
 let readingAnswered = false;
@@ -1256,17 +1139,7 @@ if ("serviceWorker" in navigator) {
 }
 
 // လက်ရှိ ရွေးထားသော ဘာသာစကား (Default က မြန်မာ)
-const SUPPORTED_LANGS = ["mm", "en", "id", "vi", "ph"];
 let currentLang = "mm";
-
-try {
-  const savedLang = localStorage.getItem("japaneseQuizLang");
-  if (SUPPORTED_LANGS.includes(savedLang)) {
-    currentLang = savedLang;
-  }
-} catch (error) {
-  // 読み込めない場合はデフォルト（mm）のまま
-}
 
 // UI စာသားများ (ဘာသာစကားအလိုက်)
 const uiText = {
@@ -1339,16 +1212,8 @@ function updateStaticText() {
 // Language Selector ကို ချိတ်ဆက်ခြင်း
 const langSelect = document.getElementById("lang-select");
 if (langSelect) {
-  langSelect.value = currentLang;
-
   langSelect.addEventListener("change", (e) => {
     currentLang = e.target.value;
-
-    try {
-      localStorage.setItem("japaneseQuizLang", currentLang);
-    } catch (error) {
-      console.error("Could not save language:", error);
-    }
 
     updateStaticText();
 

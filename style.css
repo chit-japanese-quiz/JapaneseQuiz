@@ -338,18 +338,3 @@ th {
     font-size: 16px;
   }
 }
-
-/* =========================
-   Listening Quiz
-========================= */
-#listen-button {
-  margin: 0 auto 20px;
-  background: #e6f3ff;
-  border: 2px solid #205375;
-  color: #205375;
-  font-weight: bold;
-}
-
-#listen-button:hover {
-  background: #d3eaff;
-}
