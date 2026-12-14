@@ -196,8 +196,12 @@ let score = 0;
 let answered = false;
 let quizQuestions = [];
 let isResultScreen = false;
+let quizMode = "normal"; // "normal" または "listening"
 
 // 間違えた単語を保存する
+// 今回のクイズで間違えた単語だけを表示するためのリスト
+let currentQuizWrongWords = [];
+
 let reviewWords = {};
 try {
   reviewWords = JSON.parse(
@@ -248,10 +252,7 @@ function showReviewWords() {
 
   reviewList.innerHTML = "";
 
-  const words = Object.entries(reviewWords).flatMap(
-    ([level, items]) =>
-      items.map((word) => ({ ...word, level }))
-  );
+  const words = currentQuizWrongWords;
 
   reviewEmptyMessage.hidden = words.length > 0;
 
@@ -296,6 +297,10 @@ function showReviewWords() {
         delete reviewWords[word.level];
       }
 
+      currentQuizWrongWords = currentQuizWrongWords.filter(
+        (item) => !(item.level === word.level && item.kanji === word.kanji)
+      );
+
       saveReviewWords();
       showReviewWords();
     });
@@ -319,6 +324,8 @@ const levelMenuTitle = document.getElementById("level-menu-title");
 
 const menuVocabularyButton = document.getElementById("menu-vocabulary-button");
 const menuQuizButton = document.getElementById("menu-quiz-button");
+const menuListeningButton = document.getElementById("menu-listening-button");
+const listenButton = document.getElementById("listen-button");
 const menuReadingButton = document.getElementById("menu-reading-button");
 const levelMenuBackButton = document.getElementById("level-menu-back-button");
 const vocabularyScreen = document.getElementById("vocabulary-screen");
@@ -355,14 +362,31 @@ menuVocabularyButton.addEventListener("click", () => {
 // クイズボタン
 menuQuizButton.addEventListener("click", () => {
   levelMenuScreen.hidden = true;
-  startQuiz();
+  startQuiz("normal");
+});
+
+// リスニングボタン
+menuListeningButton.addEventListener("click", () => {
+  if (!("speechSynthesis" in window)) {
+    alert("このブラウザは音声読み上げに対応していません。");
+    return;
+  }
+
+  levelMenuScreen.hidden = true;
+  startQuiz("listening");
+});
+
+// もう一度聞くボタン
+listenButton.addEventListener("click", () => {
+  const q = quizQuestions[currentQuestion];
+  if (q) speakJapanese(q.word.reading);
 });
 
 // 文章ボタン
 menuReadingButton.addEventListener("click", () => {
   levelMenuScreen.hidden = true;
 
-  readingQuestions = [...readingQuestionData[currentLevel]];
+  readingQuestions = prepareReadingQuestions(currentLevel);
   readingCurrentQuestion = 0;
   readingTotalScore = 0;
 
@@ -421,6 +445,7 @@ document.querySelectorAll("#level-screen .level-button").forEach((button) => {
     if (quizScreen) quizScreen.hidden = true;
     if (readingScreen) readingScreen.hidden = true;
     if (gameScreen) gameScreen.hidden = true;
+    if (passageScreen) passageScreen.hidden = true;
 
     if (levelMenuTitle) {
       levelMenuTitle.textContent = `${currentLevel} メニュー`;
@@ -699,12 +724,62 @@ function createQuestion(word, direction, allWords) {
   };
 }
 
-function startQuiz() {
+const QUIZ_LENGTH = 10;
+const MAX_REVIEW_WORDS_PER_QUIZ = 4;
+
+// 過去に間違えた単語を優先的に出題し、残りはランダムに選ぶ
+function pickQuizWords(allWords) {
+  const savedKanji = new Set(
+    (reviewWords[currentLevel] || []).map((item) => item.kanji)
+  );
+
+  const priorityWords = shuffle(
+    allWords.filter((word) => savedKanji.has(word.kanji))
+  ).slice(0, MAX_REVIEW_WORDS_PER_QUIZ);
+
+  const priorityKanji = new Set(priorityWords.map((word) => word.kanji));
+
+  const otherWords = shuffle(
+    allWords.filter((word) => !priorityKanji.has(word.kanji))
+  ).slice(0, QUIZ_LENGTH - priorityWords.length);
+
+  return shuffle([...priorityWords, ...otherWords]);
+}
+
+// 正解できた単語は復習リストから外す
+function removeReviewWord(level, word) {
+  if (!reviewWords[level]) return;
+
+  const before = reviewWords[level].length;
+
+  reviewWords[level] = reviewWords[level].filter(
+    (item) => item.kanji !== word.kanji
+  );
+
+  const after = reviewWords[level].length;
+
+  if (after === 0) {
+    delete reviewWords[level];
+  }
+
+  if (after !== before) {
+    saveReviewWords();
+  }
+}
+
+function startQuiz(mode = "normal") {
+  quizMode = mode;
   const allWords = vocabularySets[currentLevel];
 
-  quizQuestions = shuffle(allWords)
-    .slice(0, 10)
+  quizQuestions = pickQuizWords(allWords)
     .map((word) => {
+      if (quizMode === "listening") {
+        // 音声を聞いて意味を選ぶ（選択肢は意味）
+        const question = createQuestion(word, "ja-mm", allWords);
+        question.direction = "listening";
+        return question;
+      }
+
       const direction = Math.random() < 0.5 ? "ja-mm" : "mm-ja";
       return createQuestion(word, direction, allWords);
     });
@@ -712,6 +787,7 @@ function startQuiz() {
   currentQuestion = 0;
   score = 0;
   isResultScreen = false;
+  currentQuizWrongWords = [];
   const oldReviewButton = document.getElementById("result-review-button");
 
 if (oldReviewButton) {
@@ -725,7 +801,7 @@ if (oldReviewButton) {
   showQuestion();
 }
 
-startTestButton.addEventListener("click", startQuiz);
+startTestButton.addEventListener("click", () => startQuiz("normal"));
 
 function showQuestion() {
   answered = false;
@@ -733,10 +809,18 @@ function showQuestion() {
 
   const q = quizQuestions[currentQuestion];
 
-  questionNumber.textContent =
-    `${currentLevel}・第${currentQuestion + 1}問 / 全${quizQuestions.length}問`;
+  const modeLabel = quizMode === "listening" ? "・リスニング" : "";
 
-  if (q.direction === "ja-mm") {
+  questionNumber.textContent =
+    `${currentLevel}${modeLabel}・第${currentQuestion + 1}問 / 全${quizQuestions.length}問`;
+
+  listenButton.hidden = q.direction !== "listening";
+
+  if (q.direction === "listening") {
+    questionTitle.textContent = "音声を聞いて、意味を選んでください";
+    // 読み方（かな）で読み上げると誤読が少ない
+    speakJapanese(q.word.reading);
+  } else if (q.direction === "ja-mm") {
     questionTitle.textContent =
       `「${q.word.kanji}（${q.word.reading}）」の意味は？`;
   } else {
@@ -782,13 +866,27 @@ function checkAnswer(selectedIndex) {
 
   if (selectedIndex === q.answer) {
     score++;
-    feedback.textContent = "正解です！ 🎉";
+    removeReviewWord(currentLevel, q.word);
+    feedback.textContent =
+      q.direction === "listening"
+        ? `正解です！ 🎉　${q.word.kanji}（${q.word.reading}）`
+        : "正解です！ 🎉";
     feedback.style.color = "green";
   } else {
-    feedback.textContent = `不正解です。正解：${q.choices[q.answer]}`;
+    feedback.textContent =
+      q.direction === "listening"
+        ? `不正解です。正解：${q.choices[q.answer]}　${q.word.kanji}（${q.word.reading}）`
+        : `不正解です。正解：${q.choices[q.answer]}`;
     feedback.style.color = "crimson";
 
     addReviewWord(currentLevel, q.word);
+
+    const alreadyListed = currentQuizWrongWords.some(
+      (item) => item.level === currentLevel && item.kanji === q.word.kanji
+    );
+    if (!alreadyListed) {
+      currentQuizWrongWords.push({ ...q.word, level: currentLevel });
+    }
   }
 
   scoreText.textContent = `スコア：${score} / ${quizQuestions.length}点`;
@@ -797,7 +895,7 @@ function checkAnswer(selectedIndex) {
 
 nextButton.addEventListener("click", () => {
   if (isResultScreen) {
-    startQuiz();
+    startQuiz(quizMode);
     return;
   }
 
@@ -813,7 +911,11 @@ nextButton.addEventListener("click", () => {
 function showResult() {
   isResultScreen = true;
 
-  questionNumber.textContent = `${currentLevel}・クイズ結果`;
+  listenButton.hidden = true;
+  window.speechSynthesis?.cancel();
+
+  questionNumber.textContent =
+    `${currentLevel}${quizMode === "listening" ? "・リスニング" : ""}・クイズ結果`;
   questionTitle.textContent = `${quizQuestions.length}問中 ${score}問正解！`;
   choicesBox.innerHTML = "";
 
@@ -835,11 +937,13 @@ function showResult() {
   }
 
   reviewButton.onclick = showReviewWords;
-  reviewButton.hidden = false;
+  reviewButton.hidden = currentQuizWrongWords.length === 0;
 }
 
 
 backButton.addEventListener("click", () => {
+  listenButton.hidden = true;
+  window.speechSynthesis?.cancel();
   quizScreen.hidden = true;
   levelMenuScreen.hidden = false;
 });
@@ -1007,6 +1111,1194 @@ const readingQuestionData = {
   ]
 };
 
+// ==========================================
+// 長文読解（短い文章を読んで質問に答える）
+// ==========================================
+const passageData = {
+  N5: [
+    {
+      title: "私の朝",
+      text: "私は毎朝六時に起きます。顔を洗って、朝ごはんを食べます。朝ごはんはパンと牛乳です。七時に家を出て、電車で会社へ行きます。会社まで三十分かかります。",
+      questions: [
+        {
+          question: "私は毎朝何時に起きますか。",
+          choices: ["五時", "六時", "七時", "八時"],
+          answer: 1,
+          explanation: "「毎朝六時に起きます」と書いてあります。"
+        },
+        {
+          question: "朝ごはんに何を食べますか。",
+          choices: ["パンと牛乳", "ご飯と魚", "果物だけ", "何も食べません"],
+          answer: 0,
+          explanation: "「朝ごはんはパンと牛乳です」と書いてあります。"
+        },
+        {
+          question: "私はどうやって会社へ行きますか。",
+          choices: ["電車で行きます", "自転車で行きます", "歩いて行きます", "車で行きます"],
+          answer: 0,
+          explanation: "「電車で会社へ行きます」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "日曜日",
+      text: "昨日は日曜日でした。天気がよかったので、友達と公園へ行きました。公園でサンドイッチを食べて、写真をたくさん撮りました。そのあと、一人でスーパーで買い物をして、家に帰りました。",
+      questions: [
+        {
+          question: "昨日の天気はどうでしたか。",
+          choices: ["よかったです", "雨でした", "寒かったです", "暑かったです"],
+          answer: 0,
+          explanation: "「天気がよかったので」と書いてあります。"
+        },
+        {
+          question: "公園で何をしましたか。",
+          choices: [
+            "サンドイッチを食べて、写真を撮りました",
+            "本を読んで、水を飲みました",
+            "映画を見ました",
+            "勉強をしました"
+          ],
+          answer: 0,
+          explanation: "「公園でサンドイッチを食べて、写真をたくさん撮りました」と書いてあります。"
+        },
+        {
+          question: "そのあと、私はどこで買い物をしましたか。",
+          choices: ["スーパー", "デパート", "駅", "図書館"],
+          answer: 0,
+          explanation: "「一人でスーパーで買い物をして」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "田中さんの家族",
+      text: "田中さんの家族は四人です。お父さんは銀行で仕事をしています。お母さんは学校の先生です。弟は中学生で、毎日サッカーをします。田中さんは大学生で、図書館でよく勉強します。",
+      questions: [
+        {
+          question: "田中さんの家族は何人ですか。",
+          choices: ["三人", "四人", "五人", "六人"],
+          answer: 1,
+          explanation: "最初に「家族は四人です」と書いてあります。"
+        },
+        {
+          question: "お母さんの仕事は何ですか。",
+          choices: ["学校の先生", "銀行の会社員", "学生", "医者"],
+          answer: 0,
+          explanation: "「お母さんは学校の先生です」と書いてあります。"
+        },
+        {
+          question: "田中さんはよくどこで勉強しますか。",
+          choices: ["図書館", "家", "学校の教室", "会社"],
+          answer: 0,
+          explanation: "「図書館でよく勉強します」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "誕生日のプレゼント",
+      text: "今日は友達の誕生日です。私はデパートで本を買いました。五百円の本です。それから、花も買いました。花は三百円でした。",
+      questions: [
+        {
+          question: "今日は誰の誕生日ですか。",
+          choices: ["友達", "私", "先生", "お母さん"],
+          answer: 0,
+          explanation: "「今日は友達の誕生日です」と書いてあります。"
+        },
+        {
+          question: "私は何を買いましたか。",
+          choices: ["本と花", "本と時計", "花と水", "本と新聞"],
+          answer: 0,
+          explanation: "「本を買いました」「花も買いました」と書いてあります。"
+        },
+        {
+          question: "全部でいくらでしたか。",
+          choices: ["五百円", "三百円", "八百円", "千円"],
+          answer: 2,
+          explanation: "本が五百円、花が三百円なので、全部で八百円です。"
+        }
+      ]
+    },
+    {
+      title: "コンビニ",
+      text: "駅の前にコンビニがあります。朝は、会社へ行く人がコーヒーやおにぎりを買います。昼は、お弁当を買う人が多いです。二十四時間開いていますから、夜も買い物ができます。私は毎日、帰りにコンビニで牛乳を買います。",
+      questions: [
+        {
+          question: "コンビニはどこにありますか。",
+          choices: [
+            "駅の前",
+            "学校の前",
+            "病院のとなり",
+            "公園の中"
+          ],
+          answer: 0,
+          explanation: "「駅の前にコンビニがあります」と書いてあります。"
+        },
+        {
+          question: "朝、会社へ行く人は何を買いますか。",
+          choices: [
+            "お弁当",
+            "牛乳",
+            "コーヒーやおにぎり",
+            "新聞"
+          ],
+          answer: 2,
+          explanation: "「朝は、…コーヒーやおにぎりを買います」と書いてあります。"
+        },
+        {
+          question: "私は毎日、帰りに何を買いますか。",
+          choices: [
+            "コーヒー",
+            "牛乳",
+            "お弁当",
+            "おにぎり"
+          ],
+          answer: 1,
+          explanation: "「帰りにコンビニで牛乳を買います」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "雨の日",
+      text: "今日は朝から雨です。とても寒いです。私はコートを着て、傘を持って、学校へ行きます。昼ごはんは学校の食堂で友達と食べます。明日は天気がいいですから、友達と公園へ行きたいです。",
+      questions: [
+        {
+          question: "今日の天気はどうですか。",
+          choices: [
+            "晴れで、暑いです",
+            "雨で、寒いです",
+            "曇りで、暖かいです",
+            "雪です"
+          ],
+          answer: 1,
+          explanation: "「朝から雨です。とても寒いです」と書いてあります。"
+        },
+        {
+          question: "私は何を持って学校へ行きますか。",
+          choices: [
+            "自転車",
+            "本",
+            "写真",
+            "傘"
+          ],
+          answer: 3,
+          explanation: "「傘を持って、学校へ行きます」と書いてあります。"
+        },
+        {
+          question: "明日は何をしたいですか。",
+          choices: [
+            "友達と公園へ行きたいです",
+            "学校で勉強したいです",
+            "家で寝たいです",
+            "映画を見たいです"
+          ],
+          answer: 0,
+          explanation: "「友達と公園へ行きたいです」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "私の部屋",
+      text: "私の部屋は二階にあります。部屋の中に、ベッドと机があります。机の上に、本とパソコンがあります。窓の近くに、小さい花があります。毎晩、この部屋で日本語を勉強します。",
+      questions: [
+        {
+          question: "私の部屋はどこにありますか。",
+          choices: [
+            "一階",
+            "三階",
+            "二階",
+            "地下"
+          ],
+          answer: 2,
+          explanation: "「私の部屋は二階にあります」と書いてあります。"
+        },
+        {
+          question: "机の上に何がありますか。",
+          choices: [
+            "本とパソコン",
+            "花と時計",
+            "ベッド",
+            "新聞とテレビ"
+          ],
+          answer: 0,
+          explanation: "「机の上に、本とパソコンがあります」と書いてあります。"
+        },
+        {
+          question: "毎晩、この部屋で何をしますか。",
+          choices: [
+            "映画を見ます",
+            "ご飯を食べます",
+            "友達と遊びます",
+            "日本語を勉強します"
+          ],
+          answer: 3,
+          explanation: "「毎晩、この部屋で日本語を勉強します」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "レストラン",
+      text: "昨日の夜、家族とレストランへ行きました。父はステーキ、母は魚、私はカレーを食べました。弟は肉が好きですから、ハンバーグを食べました。食事のあとに、みんなでアイスクリームを食べました。とてもおいしかったです。",
+      questions: [
+        {
+          question: "昨日の夜、誰とレストランへ行きましたか。",
+          choices: [
+            "友達",
+            "家族",
+            "先生",
+            "会社の人"
+          ],
+          answer: 1,
+          explanation: "「家族とレストランへ行きました」と書いてあります。"
+        },
+        {
+          question: "魚を食べたのは誰ですか。",
+          choices: [
+            "父",
+            "私",
+            "母",
+            "弟"
+          ],
+          answer: 2,
+          explanation: "「母は魚」と書いてあります。"
+        },
+        {
+          question: "食事のあとに、何を食べましたか。",
+          choices: [
+            "アイスクリーム",
+            "ケーキ",
+            "果物",
+            "パン"
+          ],
+          answer: 0,
+          explanation: "「食事のあとに、みんなでアイスクリームを食べました」と書いてあります。"
+        }
+      ]
+    }
+  ],
+
+  N4: [
+    {
+      title: "引っ越し",
+      text: "来月、私は新しいアパートに引っ越します。今のアパートは駅から遠くて、会社まで一時間かかります。新しいアパートは駅から歩いて五分なので、とても便利です。ただ、家賃が今より一万円高くなります。でも、通勤の時間が短くなるので、引っ越すことに決めました。",
+      questions: [
+        {
+          question: "今のアパートの問題は何ですか。",
+          choices: ["駅から遠いこと", "家賃が高いこと", "部屋が狭いこと", "古いこと"],
+          answer: 0,
+          explanation: "「駅から遠くて、会社まで一時間かかります」と書いてあります。"
+        },
+        {
+          question: "新しいアパートについて、正しいものはどれですか。",
+          choices: [
+            "駅に近いが、家賃は高くなる",
+            "駅から遠いが、家賃は安い",
+            "駅に近くて、家賃も安い",
+            "会社から遠くなる"
+          ],
+          answer: 0,
+          explanation: "駅から歩いて五分で、家賃は今より一万円高くなります。"
+        },
+        {
+          question: "「私」はなぜ引っ越すことに決めましたか。",
+          choices: [
+            "通勤の時間が短くなるから",
+            "家賃が安くなるから",
+            "友達が近くに住んでいるから",
+            "部屋が広くなるから"
+          ],
+          answer: 0,
+          explanation: "「通勤の時間が短くなるので、引っ越すことに決めました」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "料理教室",
+      text: "先週の土曜日、友達に誘われて料理教室に行きました。先生はとても親切で、初めての私にもやさしく教えてくれました。その日は、カレーとサラダを作りました。自分で作った料理はとてもおいしかったです。来月もまた行きたいと思っています。",
+      questions: [
+        {
+          question: "「私」は誰に誘われて料理教室に行きましたか。",
+          choices: ["友達", "先生", "家族", "会社の人"],
+          answer: 0,
+          explanation: "「友達に誘われて」と書いてあります。"
+        },
+        {
+          question: "その日、何を作りましたか。",
+          choices: ["カレーとサラダ", "スープとパン", "ケーキ", "魚の料理"],
+          answer: 0,
+          explanation: "「カレーとサラダを作りました」と書いてあります。"
+        },
+        {
+          question: "「私」は料理教室についてどう思っていますか。",
+          choices: ["また行きたい", "もう行きたくない", "難しすぎた", "高すぎる"],
+          answer: 0,
+          explanation: "「来月もまた行きたいと思っています」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "電車が止まった朝",
+      text: "今朝、電車が事故で止まってしまいました。会社に遅れそうだったので、すぐに電話をして、遅れる理由を説明しました。課長は「大丈夫ですよ。気をつけて来てください」と言ってくれました。結局、三十分遅れて会社に着きました。連絡しておいて、本当によかったと思いました。",
+      questions: [
+        {
+          question: "電車はどうして止まりましたか。",
+          choices: ["事故のため", "雨のため", "故障のため", "地震のため"],
+          answer: 0,
+          explanation: "「電車が事故で止まってしまいました」と書いてあります。"
+        },
+        {
+          question: "遅れそうだったとき、「私」は最初に何をしましたか。",
+          choices: ["会社に電話をした", "タクシーに乗った", "友達にメールをした", "家に帰った"],
+          answer: 0,
+          explanation: "「すぐに電話をして、遅れる理由を説明しました」と書いてあります。"
+        },
+        {
+          question: "「私」は何分遅れて会社に着きましたか。",
+          choices: ["十分", "二十分", "三十分", "一時間"],
+          answer: 2,
+          explanation: "「三十分遅れて会社に着きました」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "日本語の勉強",
+      text: "私は去年から日本語を勉強しています。最初は漢字が難しくて、何度も忘れてしまいました。でも、毎日十個ずつ覚えるようにしたら、少しずつ読めるようになりました。今は、日本語のニュースを読むのが楽しいです。",
+      questions: [
+        {
+          question: "「私」はいつから日本語を勉強していますか。",
+          choices: ["去年から", "今年から", "先月から", "来年から"],
+          answer: 0,
+          explanation: "「去年から日本語を勉強しています」と書いてあります。"
+        },
+        {
+          question: "最初は何が難しかったですか。",
+          choices: ["漢字", "発音", "文法", "会話"],
+          answer: 0,
+          explanation: "「最初は漢字が難しくて」と書いてあります。"
+        },
+        {
+          question: "読めるようになったのはなぜですか。",
+          choices: [
+            "毎日少しずつ覚えたから",
+            "先生に習ったから",
+            "新しい辞書を買ったから",
+            "日本へ行ったから"
+          ],
+          answer: 0,
+          explanation: "「毎日十個ずつ覚えるようにしたら、少しずつ読めるようになりました」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "町のボランティア",
+      text: "先月、私は町のそうじのボランティアに参加しました。朝八時に公園に集まって、みんなでごみを拾いました。最初は少し恥ずかしかったですが、近所の人と話しているうちに、楽しくなりました。二時間で、大きいごみ袋が十個になりました。これからも続けたいと思います。",
+      questions: [
+        {
+          question: "何時に公園に集まりましたか。",
+          choices: [
+            "七時",
+            "八時",
+            "九時",
+            "十時"
+          ],
+          answer: 1,
+          explanation: "「朝八時に公園に集まって」と書いてあります。"
+        },
+        {
+          question: "最初、「私」はどう感じましたか。",
+          choices: [
+            "少し恥ずかしかった",
+            "とても楽しかった",
+            "とても疲れた",
+            "退屈だった"
+          ],
+          answer: 0,
+          explanation: "「最初は少し恥ずかしかったですが」と書いてあります。"
+        },
+        {
+          question: "二時間で、ごみ袋はいくつになりましたか。",
+          choices: [
+            "二個",
+            "五個",
+            "二十個",
+            "十個"
+          ],
+          answer: 3,
+          explanation: "「大きいごみ袋が十個になりました」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "スマートフォン",
+      text: "最近、スマートフォンを使う時間が長くなりすぎたと思います。寝る前にずっと動画を見てしまうので、朝起きるのがつらくなりました。そこで、夜十時以降はスマートフォンを見ないことにしました。最初は大変でしたが、今は本を読む時間が増えて、よく眠れるようになりました。",
+      questions: [
+        {
+          question: "「私」の問題は何でしたか。",
+          choices: [
+            "本を読む時間がないこと",
+            "電話代が高いこと",
+            "寝る前に動画を見すぎて、朝起きるのがつらくなったこと",
+            "動画が見られないこと"
+          ],
+          answer: 2,
+          explanation: "「寝る前にずっと動画を見てしまうので、朝起きるのがつらくなりました」と書いてあります。"
+        },
+        {
+          question: "「私」は何を決めましたか。",
+          choices: [
+            "夜十時以降はスマートフォンを見ないこと",
+            "動画をぜんぶ消すこと",
+            "スマートフォンを買い替えること",
+            "朝五時に起きること"
+          ],
+          answer: 0,
+          explanation: "「夜十時以降はスマートフォンを見ないことにしました」と書いてあります。"
+        },
+        {
+          question: "今の「私」はどう変わりましたか。",
+          choices: [
+            "動画を見る時間が増えた",
+            "本を読む時間が増え、よく眠れるようになった",
+            "朝起きるのがもっとつらくなった",
+            "友達が増えた"
+          ],
+          answer: 1,
+          explanation: "「本を読む時間が増えて、よく眠れるようになりました」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "旅行の計画",
+      text: "来月、友達と京都へ旅行に行きます。新幹線のチケットは、もう予約しました。ホテルは駅から近いところを選びました。一日目はお寺を見て、二日目は有名なお菓子を作る体験をする予定です。天気がよければいいと思います。",
+      questions: [
+        {
+          question: "「私」は何で京都へ行きますか。",
+          choices: [
+            "飛行機",
+            "バス",
+            "自動車",
+            "新幹線"
+          ],
+          answer: 3,
+          explanation: "「新幹線のチケットは、もう予約しました」と書いてあります。"
+        },
+        {
+          question: "ホテルはどんなところですか。",
+          choices: [
+            "駅から近いところ",
+            "とても安いところ",
+            "海の近くのところ",
+            "大きい公園のとなり"
+          ],
+          answer: 0,
+          explanation: "「ホテルは駅から近いところを選びました」と書いてあります。"
+        },
+        {
+          question: "二日目は何をする予定ですか。",
+          choices: [
+            "お寺を見ること",
+            "買い物",
+            "お菓子を作る体験",
+            "温泉に入ること"
+          ],
+          answer: 2,
+          explanation: "「二日目は有名なお菓子を作る体験をする予定です」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "病院へ行った日",
+      text: "昨日、頭が痛くて熱もあったので、会社を休んで病院へ行きました。医者に「かぜですね。今日は薬を飲んで、ゆっくり休んでください」と言われました。家に帰って、薬を飲んで、夜まで寝ました。今朝は熱が下がったので、元気になりました。",
+      questions: [
+        {
+          question: "昨日、会社を休んだのはなぜですか。",
+          choices: [
+            "旅行に行ったから",
+            "頭が痛くて熱があったから",
+            "友達に会ったから",
+            "仕事がなかったから"
+          ],
+          answer: 1,
+          explanation: "「頭が痛くて熱もあったので、会社を休んで」と書いてあります。"
+        },
+        {
+          question: "医者は何と言いましたか。",
+          choices: [
+            "薬を飲んで、ゆっくり休むように",
+            "会社へ行くように",
+            "毎日運動するように",
+            "入院するように"
+          ],
+          answer: 0,
+          explanation: "「薬を飲んで、ゆっくり休んでください」と言われました。"
+        },
+        {
+          question: "今朝の「私」の様子はどうですか。",
+          choices: [
+            "まだ熱がある",
+            "頭が痛くて動けない",
+            "熱が下がって、元気になった",
+            "これから病院へ行く"
+          ],
+          answer: 2,
+          explanation: "「今朝は熱が下がったので、元気になりました」と書いてあります。"
+        }
+      ]
+    }
+  ],
+
+  N3: [
+    {
+      title: "エコバッグ",
+      text: "最近、買い物にエコバッグを持って行く人が増えています。その理由は、レジ袋が有料になったことと、環境問題への関心が高まったことです。私も最初は面倒だと思っていましたが、毎回持って行くうちに習慣になりました。小さなことですが、ごみを減らすことにつながると思います。",
+      questions: [
+        {
+          question: "エコバッグを持って行く人が増えた理由として、正しいものはどれですか。",
+          choices: [
+            "レジ袋が有料になり、環境への関心も高まったから",
+            "エコバッグが安くなったから",
+            "スーパーが遠くなったから",
+            "ごみが増えたから"
+          ],
+          answer: 0,
+          explanation: "理由として、レジ袋が有料になったことと、環境問題への関心が高まったことが挙げられています。"
+        },
+        {
+          question: "「私」は最初、エコバッグについてどう思っていましたか。",
+          choices: ["面倒だ", "便利だ", "高い", "おしゃれだ"],
+          answer: 0,
+          explanation: "「最初は面倒だと思っていました」と書いてあります。"
+        },
+        {
+          question: "「私」の考えに合うものはどれですか。",
+          choices: [
+            "小さなことでも、ごみを減らすことにつながる",
+            "エコバッグは意味がない",
+            "レジ袋のほうが便利だ",
+            "環境問題は自分には関係ない"
+          ],
+          answer: 0,
+          explanation: "最後に「ごみを減らすことにつながると思います」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "アルバイト",
+      text: "大学二年生のとき、私は駅前のカフェでアルバイトを始めました。最初はお客さんの注文を間違えたり、コーヒーをこぼしたりして、失敗ばかりでした。店長に何度も注意されて、やめたいと思ったこともあります。しかし、先輩が丁寧に教えてくれたおかげで、少しずつ仕事に慣れました。今では、お客さんから「ありがとう」と言われるのが一番うれしいです。",
+      questions: [
+        {
+          question: "「私」は、アルバイトを始めたころ、どんな様子でしたか。",
+          choices: [
+            "失敗が多かった",
+            "すぐに仕事に慣れた",
+            "店長にほめられた",
+            "お客さんが少なかった"
+          ],
+          answer: 0,
+          explanation: "「失敗ばかりでした」と書いてあります。"
+        },
+        {
+          question: "「私」が仕事に慣れたのは、なぜですか。",
+          choices: [
+            "先輩が丁寧に教えてくれたから",
+            "店長が代わったから",
+            "給料が上がったから",
+            "お客さんが減ったから"
+          ],
+          answer: 0,
+          explanation: "「先輩が丁寧に教えてくれたおかげで」と書いてあります。"
+        },
+        {
+          question: "今、「私」が一番うれしいことは何ですか。",
+          choices: [
+            "お客さんにお礼を言われること",
+            "給料をもらうこと",
+            "店長にほめられること",
+            "休みの日が増えること"
+          ],
+          answer: 0,
+          explanation: "「お客さんから『ありがとう』と言われるのが一番うれしいです」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "オンライン授業",
+      text: "最近、多くの学校でオンライン授業が行われるようになりました。家にいながら授業を受けられるので、通学の時間が節約できるという利点があります。一方で、友達と直接会って話す機会が減り、さびしく感じる学生も少なくありません。また、画面を長時間見るため、目が疲れるという意見もあります。",
+      questions: [
+        {
+          question: "オンライン授業の利点として挙げられているのは何ですか。",
+          choices: [
+            "通学の時間が節約できること",
+            "友達とたくさん話せること",
+            "目が疲れないこと",
+            "宿題がなくなること"
+          ],
+          answer: 0,
+          explanation: "「通学の時間が節約できるという利点があります」と書いてあります。"
+        },
+        {
+          question: "さびしく感じる学生がいるのは、なぜですか。",
+          choices: [
+            "友達と直接会う機会が減ったから",
+            "授業が難しいから",
+            "先生が厳しいから",
+            "宿題が多いから"
+          ],
+          answer: 0,
+          explanation: "「友達と直接会って話す機会が減り」と書いてあります。"
+        },
+        {
+          question: "この文章の内容に合っているものはどれですか。",
+          choices: [
+            "オンライン授業には、利点も問題もある",
+            "オンライン授業には、問題がない",
+            "学生は全員さびしいと感じている",
+            "目が疲れるという意見はない"
+          ],
+          answer: 0,
+          explanation: "利点とともに、さびしさや目の疲れといった問題も挙げられています。"
+        }
+      ]
+    },
+    {
+      title: "天気予報",
+      text: "天気予報は、毎日の生活に欠かせない情報です。朝、天気予報を見て、傘を持って行くかどうか決める人も多いでしょう。ただし、予報は必ず当たるとは限りません。ですから、空の様子を見たり、スマートフォンのアプリで雨雲の動きを確認したりすると、より安心です。",
+      questions: [
+        {
+          question: "天気予報について、文章ではどう言っていますか。",
+          choices: [
+            "毎日の生活に欠かせない情報だ",
+            "いつも必ず当たる",
+            "ほとんど当たらない",
+            "朝にしか見られない"
+          ],
+          answer: 0,
+          explanation: "最初に「毎日の生活に欠かせない情報です」と書いてあります。"
+        },
+        {
+          question: "「予報は必ず当たるとは限りません」の意味に近いものはどれですか。",
+          choices: [
+            "当たらないこともある",
+            "いつも当たる",
+            "一度も当たらない",
+            "予報は見なくてもいい"
+          ],
+          answer: 0,
+          explanation: "「〜とは限りません」は「そうでない場合もある」という意味です。"
+        },
+        {
+          question: "より安心するために、どうするとよいと言っていますか。",
+          choices: [
+            "空の様子を見たり、雨雲の動きを確認したりする",
+            "傘を二本持って行く",
+            "天気予報を見ない",
+            "雨の日は家から出ない"
+          ],
+          answer: 0,
+          explanation: "「空の様子を見たり、…雨雲の動きを確認したりすると、より安心です」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "一人暮らし",
+      text: "大学に入ってから、私は一人暮らしを始めました。最初は自由でうれしかったのですが、料理や洗濯を全部自分でしなければならず、思ったより大変でした。特に、忙しいときの食事は、コンビニのお弁当ですませることが多く、健康が心配になりました。そこで、週末にまとめて料理を作って冷凍することにしました。おかげで、平日も栄養のある食事がとれるようになりました。",
+      questions: [
+        {
+          question: "「私」が思ったより大変だと感じたのは何ですか。",
+          choices: [
+            "料理や洗濯を全部自分ですること",
+            "友達を作ること",
+            "大学の勉強",
+            "お金を払うこと"
+          ],
+          answer: 0,
+          explanation: "「料理や洗濯を全部自分でしなければならず、思ったより大変でした」と書いてあります。"
+        },
+        {
+          question: "「私」が健康を心配したのは、なぜですか。",
+          choices: [
+            "運動する時間がなかったから",
+            "夜遅くまで起きていたから",
+            "忙しいときにコンビニのお弁当が多かったから",
+            "野菜が高かったから"
+          ],
+          answer: 2,
+          explanation: "「コンビニのお弁当ですませることが多く、健康が心配になりました」と書いてあります。"
+        },
+        {
+          question: "「私」は、どうすることにしましたか。",
+          choices: [
+            "毎日外食する",
+            "週末にまとめて料理を作って、冷凍する",
+            "実家に戻って暮らす",
+            "食事の回数を減らす"
+          ],
+          answer: 1,
+          explanation: "「週末にまとめて料理を作って冷凍することにしました」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "読書の習慣",
+      text: "私は子どものころ、本を読むのが苦手でした。しかし、社会人になってから、通勤の電車で毎日少しずつ読むようにしたところ、自然に読書が好きになりました。今では、一か月に三冊ほど読んでいます。本を読むと、知らなかった考え方に出会えるので、視野が広がると感じます。",
+      questions: [
+        {
+          question: "「私」は子どものころ、読書についてどうでしたか。",
+          choices: [
+            "とても得意だった",
+            "苦手だった",
+            "毎日読んでいた",
+            "先生にほめられていた"
+          ],
+          answer: 1,
+          explanation: "「本を読むのが苦手でした」と書いてあります。"
+        },
+        {
+          question: "「私」が読書を好きになったのは、なぜですか。",
+          choices: [
+            "時間がたくさんできたから",
+            "友達にすすめられたから",
+            "本が安くなったから",
+            "通勤の電車で毎日少しずつ読んだから"
+          ],
+          answer: 3,
+          explanation: "「通勤の電車で毎日少しずつ読むようにしたところ、自然に読書が好きになりました」と書いてあります。"
+        },
+        {
+          question: "「私」は、本を読むとどう感じますか。",
+          choices: [
+            "知らなかった考え方に出会え、視野が広がる",
+            "目が疲れて困る",
+            "時間がもったいない",
+            "話す相手が減る"
+          ],
+          answer: 0,
+          explanation: "「視野が広がると感じます」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "地域のお祭り",
+      text: "毎年夏に、私の町では大きなお祭りが開かれます。以前は参加する人が少なくなっていましたが、数年前から、若い人たちが中心になって、新しい出し物を考えるようになりました。その結果、観光客も増え、町が明るくなったと言われています。ただし、準備をする人手が足りないという課題も残っています。",
+      questions: [
+        {
+          question: "以前のお祭りは、どうでしたか。",
+          choices: [
+            "観光客がとても多かった",
+            "規模が大きくなっていた",
+            "参加する人が少なくなっていた",
+            "開かれていなかった"
+          ],
+          answer: 2,
+          explanation: "「以前は参加する人が少なくなっていました」と書いてあります。"
+        },
+        {
+          question: "数年前から、何が変わりましたか。",
+          choices: [
+            "若い人が中心になって、新しい出し物を考えるようになった",
+            "お祭りの場所が変わった",
+            "冬に開かれるようになった",
+            "入場料がかかるようになった"
+          ],
+          answer: 0,
+          explanation: "「若い人たちが中心になって、新しい出し物を考えるようになりました」と書いてあります。"
+        },
+        {
+          question: "今も残っている課題は何ですか。",
+          choices: [
+            "観光客が少ないこと",
+            "準備をする人手が足りないこと",
+            "お金が多すぎること",
+            "参加する人が全くいないこと"
+          ],
+          answer: 1,
+          explanation: "「準備をする人手が足りないという課題も残っています」と書いてあります。"
+        }
+      ]
+    },
+    {
+      title: "リモートワーク",
+      text: "リモートワークが広がり、自宅で働く人が増えました。通勤の必要がなくなり、家族と過ごす時間が増えたという声がある一方で、仕事と生活の区別がつけにくいという悩みもよく聞かれます。そのため、働く時間を決めたり、仕事専用の場所を作ったりして、気持ちを切り替える工夫をしている人もいます。",
+      questions: [
+        {
+          question: "リモートワークのよい点として挙げられているのは何ですか。",
+          choices: [
+            "給料が上がること",
+            "同僚と毎日会えること",
+            "仕事の量が減ること",
+            "通勤が不要になり、家族と過ごす時間が増えたこと"
+          ],
+          answer: 3,
+          explanation: "「通勤の必要がなくなり、家族と過ごす時間が増えた」と書いてあります。"
+        },
+        {
+          question: "リモートワークの悩みとして挙げられているのは何ですか。",
+          choices: [
+            "仕事と生活の区別がつけにくいこと",
+            "通勤時間が長いこと",
+            "家族と話せないこと",
+            "仕事の道具がないこと"
+          ],
+          answer: 0,
+          explanation: "「仕事と生活の区別がつけにくいという悩み」と書いてあります。"
+        },
+        {
+          question: "気持ちを切り替えるために、どんな工夫をしている人がいますか。",
+          choices: [
+            "毎日残業をする",
+            "テレビを見ながら働く",
+            "働く時間を決めたり、仕事専用の場所を作ったりする",
+            "会社の近くに引っ越す"
+          ],
+          answer: 2,
+          explanation: "「働く時間を決めたり、仕事専用の場所を作ったりして」と書いてあります。"
+        }
+      ]
+    }
+  ]
+};
+
+const passageScreen = document.getElementById("passage-screen");
+const passageProgress = document.getElementById("passage-progress");
+const passageTitleEl = document.getElementById("passage-title");
+const passageTextEl = document.getElementById("passage-text");
+const passageQuestionsEl = document.getElementById("passage-questions");
+const passageFeedback = document.getElementById("passage-feedback");
+const passageBackButton = document.getElementById("passage-back-button");
+const passageCheckButton = document.getElementById("passage-check-button");
+const passageNextButton = document.getElementById("passage-next-button");
+const menuPassageButton = document.getElementById("menu-passage-button");
+const passageReviewButton = document.getElementById("passage-review-button");
+const passageReviewScreen = document.getElementById("passage-review-screen");
+const passageReviewSummary = document.getElementById("passage-review-summary");
+const passageReviewList = document.getElementById("passage-review-list");
+const passageReviewAllButton = document.getElementById("passage-review-all-button");
+const passageReviewWrongButton = document.getElementById("passage-review-wrong-button");
+const passageReviewBackButton = document.getElementById("passage-review-back-button");
+
+let passageList = [];
+let passageIndex = 0;
+let passageCorrectTotal = 0;
+let passageQuestionTotal = 0;
+let passageFinished = false;
+let passageHistory = [];
+let passageReviewFilter = "all";
+
+// 1 回の挑戦で出題する文章の数（問題数を増やしたいときは数字を変える）
+const PASSAGES_PER_SESSION = 4;
+
+// 文章の順番と選択肢の順番をシャッフルする（正解の位置も追跡する）
+function preparePassages(level) {
+  return shuffle(passageData[level]).slice(0, PASSAGES_PER_SESSION).map((passage) => ({
+    ...passage,
+    questions: passage.questions.map((question) => {
+      const correctChoice = question.choices[question.answer];
+      const choices = shuffle(question.choices);
+
+      return {
+        ...question,
+        choices,
+        answer: choices.indexOf(correctChoice)
+      };
+    })
+  }));
+}
+
+function startPassages() {
+  passageList = preparePassages(currentLevel);
+  passageIndex = 0;
+  passageCorrectTotal = 0;
+  passageQuestionTotal = 0;
+  passageFinished = false;
+  passageHistory = [];
+
+  passageScreen.hidden = false;
+  showPassage();
+}
+
+function showPassage() {
+  const passage = passageList[passageIndex];
+
+  passageProgress.textContent =
+    `${currentLevel}・長文読解　${passageIndex + 1} / ${passageList.length}`;
+  passageTitleEl.textContent = passage.title;
+  passageTextEl.textContent = passage.text;
+  passageTextEl.hidden = false;
+  passageFeedback.textContent = "";
+  passageFeedback.style.color = "";
+
+  passageCheckButton.hidden = false;
+  passageNextButton.hidden = true;
+  passageReviewButton.hidden = true;
+
+  passageQuestionsEl.innerHTML = "";
+
+  passage.questions.forEach((question, questionIndex) => {
+    const box = document.createElement("div");
+    box.className = "passage-question";
+
+    const title = document.createElement("p");
+    title.className = "passage-q-text";
+    title.textContent = `${questionIndex + 1}. ${question.question}`;
+    box.appendChild(title);
+
+    const choicesBox = document.createElement("div");
+    choicesBox.className = "passage-choices";
+    choicesBox.dataset.selected = "";
+
+    question.choices.forEach((choice, choiceIndex) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = `${choiceIndex + 1}. ${choice}`;
+
+      button.addEventListener("click", () => {
+        if (passageCheckButton.hidden) return; // 採点済み
+
+        choicesBox.dataset.selected = choiceIndex;
+        choicesBox.querySelectorAll("button").forEach((btn) => {
+          btn.classList.remove("selected-choice");
+        });
+        button.classList.add("selected-choice");
+      });
+
+      choicesBox.appendChild(button);
+    });
+
+    box.appendChild(choicesBox);
+    passageQuestionsEl.appendChild(box);
+  });
+}
+
+function checkPassage() {
+  const passage = passageList[passageIndex];
+  const boxes = passageQuestionsEl.querySelectorAll(".passage-question");
+
+  // 未回答の問題がないか確認
+  const unanswered = [...boxes].some(
+    (box) => box.querySelector(".passage-choices").dataset.selected === ""
+  );
+
+  if (unanswered) {
+    passageFeedback.textContent = "すべての問題に答えてください。";
+    passageFeedback.style.color = "crimson";
+    return;
+  }
+
+  let correctCount = 0;
+  const selections = [];
+
+  boxes.forEach((box, questionIndex) => {
+    const question = passage.questions[questionIndex];
+    const choicesBox = box.querySelector(".passage-choices");
+    const selectedIndex = Number(choicesBox.dataset.selected);
+    selections.push(selectedIndex);
+
+    choicesBox.querySelectorAll("button").forEach((button, choiceIndex) => {
+      button.disabled = true;
+      button.classList.remove("selected-choice");
+
+      if (choiceIndex === question.answer) {
+        button.classList.add("correct");
+      } else if (choiceIndex === selectedIndex) {
+        button.classList.add("wrong");
+      }
+    });
+
+    if (selectedIndex === question.answer) correctCount++;
+
+    const explanation = document.createElement("p");
+    explanation.className = "passage-explanation";
+    explanation.textContent = `解説：${question.explanation}`;
+    box.appendChild(explanation);
+  });
+
+  passageCorrectTotal += correctCount;
+  passageQuestionTotal += passage.questions.length;
+  passageHistory.push({ passage, selections, correct: correctCount });
+
+  passageFeedback.textContent =
+    `${passage.questions.length}問中 ${correctCount}問正解！`;
+  passageFeedback.style.color = correctCount === passage.questions.length ? "green" : "#205375";
+
+  passageCheckButton.hidden = true;
+  passageNextButton.hidden = false;
+  passageNextButton.textContent =
+    passageIndex === passageList.length - 1 ? "結果を見る" : "次の文章";
+}
+
+function showPassageResult() {
+  passageFinished = true;
+
+  passageProgress.textContent = `${currentLevel}・長文読解　結果`;
+  passageTitleEl.textContent = `${passageQuestionTotal}問中 ${passageCorrectTotal}問正解！`;
+  passageTextEl.hidden = true;
+  passageQuestionsEl.innerHTML = "";
+
+  passageFeedback.textContent =
+    passageCorrectTotal / passageQuestionTotal >= 0.8
+      ? "すばらしい！よくできました！"
+      : "お疲れ様！もう一度読んで復習しよう！";
+  passageFeedback.style.color = "#205375";
+
+  passageCheckButton.hidden = true;
+  passageNextButton.hidden = false;
+  passageNextButton.textContent = "もう一度挑戦する";
+  passageReviewButton.hidden = false;
+}
+
+menuPassageButton.addEventListener("click", () => {
+  levelMenuScreen.hidden = true;
+  startPassages();
+});
+
+passageCheckButton.addEventListener("click", checkPassage);
+
+passageNextButton.addEventListener("click", () => {
+  if (passageFinished) {
+    startPassages();
+    return;
+  }
+
+  if (passageIndex < passageList.length - 1) {
+    passageIndex++;
+    showPassage();
+  } else {
+    showPassageResult();
+  }
+});
+
+passageBackButton.addEventListener("click", () => {
+  passageScreen.hidden = true;
+  levelMenuScreen.hidden = false;
+});
+
+// ==========================================
+// 答えの見直し（回答済みの文章を振り返る）
+// ==========================================
+function openPassageReview() {
+  passageScreen.hidden = true;
+  passageReviewScreen.hidden = false;
+  passageReviewFilter = "all";
+
+  try {
+    window.scrollTo(0, 0);
+  } catch (error) {
+    // スクロールできない環境では何もしない
+  }
+
+  renderPassageReview();
+}
+
+function renderPassageReview() {
+  passageReviewList.innerHTML = "";
+
+  passageReviewAllButton.classList.toggle("active", passageReviewFilter === "all");
+  passageReviewWrongButton.classList.toggle("active", passageReviewFilter === "wrong");
+
+  passageReviewSummary.textContent =
+    `${currentLevel}・${passageQuestionTotal}問中 ${passageCorrectTotal}問正解`;
+
+  let shownQuestions = 0;
+
+  passageHistory.forEach((entry, passageNo) => {
+    const items = entry.passage.questions
+      .map((question, questionIndex) => ({
+        question,
+        questionIndex,
+        selected: entry.selections[questionIndex]
+      }))
+      .filter(
+        (item) =>
+          passageReviewFilter === "all" || item.selected !== item.question.answer
+      );
+
+    if (items.length === 0) return;
+
+    const section = document.createElement("div");
+    section.className = "passage-review-item";
+
+    const heading = document.createElement("h3");
+    heading.textContent =
+      `${passageNo + 1}. ${entry.passage.title}（${entry.passage.questions.length}問中 ${entry.correct}問正解）`;
+    section.appendChild(heading);
+
+    const text = document.createElement("div");
+    text.className = "passage-text";
+    text.textContent = entry.passage.text;
+    section.appendChild(text);
+
+    items.forEach(({ question, questionIndex, selected }) => {
+      shownQuestions++;
+
+      const box = document.createElement("div");
+      box.className = "passage-question";
+
+      const title = document.createElement("p");
+      title.className = "passage-q-text";
+      title.textContent = `${questionIndex + 1}. ${question.question}`;
+      box.appendChild(title);
+
+      const choicesBox = document.createElement("div");
+      choicesBox.className = "passage-choices";
+
+      question.choices.forEach((choice, choiceIndex) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.disabled = true;
+
+        let label = `${choiceIndex + 1}. ${choice}`;
+
+        if (choiceIndex === question.answer) {
+          button.classList.add("correct");
+          label += "　✓ 正解";
+        } else if (choiceIndex === selected) {
+          button.classList.add("wrong");
+        }
+
+        if (choiceIndex === selected) {
+          label += "　← あなたの答え";
+        }
+
+        button.textContent = label;
+        choicesBox.appendChild(button);
+      });
+
+      box.appendChild(choicesBox);
+
+      const explanation = document.createElement("p");
+      explanation.className = "passage-explanation";
+      explanation.textContent = `解説：${question.explanation}`;
+      box.appendChild(explanation);
+
+      section.appendChild(box);
+    });
+
+    passageReviewList.appendChild(section);
+  });
+
+  if (shownQuestions === 0) {
+    const message = document.createElement("p");
+    message.className = "passage-review-empty";
+    message.textContent = "間違えた問題はありません 🎉";
+    passageReviewList.appendChild(message);
+  }
+}
+
+passageReviewButton.addEventListener("click", openPassageReview);
+
+passageReviewAllButton.addEventListener("click", () => {
+  passageReviewFilter = "all";
+  renderPassageReview();
+});
+
+passageReviewWrongButton.addEventListener("click", () => {
+  passageReviewFilter = "wrong";
+  renderPassageReview();
+});
+
+passageReviewBackButton.addEventListener("click", () => {
+  passageReviewScreen.hidden = true;
+  passageScreen.hidden = false;
+});
+
 // 文章読解のレベル選択ボタン
 const readingScreen = document.getElementById("reading-screen");
 const readingQuestionNumber = document.getElementById("reading-question-number");
@@ -1019,6 +2311,20 @@ const readingBackButton = document.getElementById("reading-back-button");
 
   // 文章読解クイズの設定
 let readingQuestions = [];
+
+// 問題の順番と選択肢の順番をシャッフルする（正解の位置も追跡する）
+function prepareReadingQuestions(level) {
+  return shuffle(readingQuestionData[level]).map((question) => {
+    const correctChoice = question.choices[question.answer];
+    const choices = shuffle(question.choices);
+
+    return {
+      ...question,
+      choices,
+      answer: choices.indexOf(correctChoice)
+    };
+  });
+}
 let readingCurrentQuestion = 0;
 let readingTotalScore = 0;
 let readingAnswered = false;
@@ -1139,7 +2445,17 @@ if ("serviceWorker" in navigator) {
 }
 
 // လက်ရှိ ရွေးထားသော ဘာသာစကား (Default က မြန်မာ)
+const SUPPORTED_LANGS = ["mm", "en", "id", "vi", "ph"];
 let currentLang = "mm";
+
+try {
+  const savedLang = localStorage.getItem("japaneseQuizLang");
+  if (SUPPORTED_LANGS.includes(savedLang)) {
+    currentLang = savedLang;
+  }
+} catch (error) {
+  // 読み込めない場合はデフォルト（mm）のまま
+}
 
 // UI စာသားများ (ဘာသာစကားအလိုက်)
 const uiText = {
@@ -1212,8 +2528,16 @@ function updateStaticText() {
 // Language Selector ကို ချိတ်ဆက်ခြင်း
 const langSelect = document.getElementById("lang-select");
 if (langSelect) {
+  langSelect.value = currentLang;
+
   langSelect.addEventListener("change", (e) => {
     currentLang = e.target.value;
+
+    try {
+      localStorage.setItem("japaneseQuizLang", currentLang);
+    } catch (error) {
+      console.error("Could not save language:", error);
+    }
 
     updateStaticText();
 

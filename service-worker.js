@@ -1,4 +1,4 @@
-const CACHE_NAME = "japanese-quiz-v2";
+const CACHE_NAME = "japanese-quiz-v3";
 
 const FILES_TO_CACHE = [
   "./",
@@ -54,9 +54,12 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.ok) {
+        // 206 (部分応答) は cache.put できないので 200 のみ保存する
+        if (response && response.status === 200) {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          event.waitUntil(
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+          );
         }
         return response;
       })
